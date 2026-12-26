@@ -14,5 +14,12 @@ export async function uploadStockImage(userId: string, stockId: string, dataUrl:
   const path = `${userId}/${stockId}.${extension}`;
   const { error } = await supabase.storage.from("stock-images").upload(path, blob, { upsert: true, contentType: blob.type || "image/png" });
   if (error) throw error;
-  return supabase.storage.from("stock-images").getPublicUrl(path).data.publicUrl;
+  return path;
+}
+
+export async function getStockImageUrl(path: string): Promise<string> {
+  if (!supabase) throw new Error("Supabase no está configurado.");
+  const { data, error } = await supabase.storage.from("stock-images").createSignedUrl(path, 60 * 60 * 24);
+  if (error) throw error;
+  return data.signedUrl;
 }

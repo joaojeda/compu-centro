@@ -71,4 +71,22 @@ describe("motor financiero", () => {
     const result = deleteMovement({ movimientos: [purchase], stock: [sold], updated_at: "2026-12-24T12:00:00Z" }, purchase.id);
     expect(result.stock).toEqual([sold]);
   });
+
+  it("mantiene los saldos en cero cuando no hay ventas ni movimientos", () => {
+    expect(cajaLiquidaArs([])).toBe(0);
+    expect(saldoUsdt([])).toBe(0);
+    expect(capitalEnStock([])).toBe(0);
+    expect(profitRealizado([], [])).toBe(0);
+    expect(patrimonioTotal([], [], 1200)).toBe(0);
+  });
+
+  it("revierte a disponible una venta vinculada al stock aunque sea el único movimiento", () => {
+    const sold: StockItem = { id: "ssd", nombre: "SSD", costo_compra: 50000, estado: "vendido", fecha_compra: "2026-12-20", fecha_venta: "2026-12-24", precio_venta: 70000 };
+    const sale = movement("venta", 70000, { stock_item_id: sold.id });
+    const result = deleteMovement({ movimientos: [sale], stock: [sold], updated_at: "2026-12-24T12:00:00Z" }, sale.id);
+    expect(result.movimientos).toEqual([]);
+    expect(result.stock[0]).toMatchObject({ id: sold.id, estado: "disponible" });
+    expect(result.stock[0].fecha_venta).toBeUndefined();
+    expect(result.stock[0].precio_venta).toBeUndefined();
+  });
 });

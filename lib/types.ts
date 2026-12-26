@@ -31,6 +31,7 @@ export interface StockItem {
   fecha_venta?: string;
   precio_venta?: number;
   imagen_url?: string;
+  imagen_path?: string;
 }
 
 export type ColorSemantico = "emerald" | "coral" | "indigo" | "amber";
