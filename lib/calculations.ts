@@ -4,13 +4,14 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 
 export function cajaLiquidaArs(movimientos: Movimiento[]): number {
   return sum(movimientos.map((m) => {
+    if (m.tipo === "ajuste_caja") return m.cuenta_ajuste === "ars" ? (m.accion_ajuste === "ingreso" ? m.monto_ars : -m.monto_ars) : 0;
     if (m.tipo === "venta" || m.tipo === "venta_usdt") return m.monto_ars;
     return -m.monto_ars;
   }));
 }
 
 export function saldoUsdt(movimientos: Movimiento[]): number {
-  return sum(movimientos.map((m) => m.tipo === "compra_usdt" ? (m.monto_usdt ?? 0) : m.tipo === "venta_usdt" ? -(m.monto_usdt ?? 0) : 0));
+  return sum(movimientos.map((m) => m.tipo === "compra_usdt" ? (m.monto_usdt ?? 0) : m.tipo === "venta_usdt" ? -(m.monto_usdt ?? 0) : m.tipo === "ajuste_caja" && m.cuenta_ajuste === "usdt" ? (m.accion_ajuste === "ingreso" ? (m.monto_usdt ?? 0) : -(m.monto_usdt ?? 0)) : 0));
 }
 
 export function capitalEnStock(stock: StockItem[]): number {
@@ -29,9 +30,13 @@ export function patrimonioTotal(movimientos: Movimiento[], stock: StockItem[], u
   return cajaLiquidaArs(movimientos) + capitalEnStock(stock) + saldoUsdt(movimientos) * ultimaCotizacion;
 }
 
+export function totalConsolidadoArs(cajaEnPesosArs: number, saldoUsdtValue: number, cotizacionVenta: number): number {
+  return cajaEnPesosArs + saldoUsdtValue * cotizacionVenta;
+}
+
 export function ultimaCotizacionUsdt(movimientos: Movimiento[], fallback = 0): number {
   const quoted = movimientos
-    .filter((movement) => movement.tipo.includes("usdt") && typeof movement.cotizacion === "number" && Number.isFinite(movement.cotizacion) && movement.cotizacion > 0)
+    .filter((movement) => (movement.tipo.includes("usdt") || (movement.tipo === "ajuste_caja" && movement.cuenta_ajuste === "usdt")) && typeof movement.cotizacion === "number" && Number.isFinite(movement.cotizacion) && movement.cotizacion > 0)
     .sort((left, right) => `${right.fecha}T${right.created_at}`.localeCompare(`${left.fecha}T${left.created_at}`));
   return quoted[0]?.cotizacion ?? fallback;
 }

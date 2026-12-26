@@ -3,7 +3,8 @@ export type TipoMovimiento =
   | "compra_stock"
   | "gasto"
   | "compra_usdt"
-  | "venta_usdt";
+  | "venta_usdt"
+  | "ajuste_caja";
 
 export type EstadoStock = "disponible" | "vendido";
 
@@ -14,6 +15,8 @@ export interface Movimiento {
   monto_ars: number;
   monto_usdt?: number;
   cotizacion?: number;
+  cuenta_ajuste?: "ars" | "usdt";
+  accion_ajuste?: "ingreso" | "egreso";
   categoria?: string;
   metodo_pago?: string;
   stock_item_id?: string;

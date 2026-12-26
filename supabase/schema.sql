@@ -24,11 +24,13 @@ create unique index if not exists stock_items_id_user_uidx on public.stock_items
 create table if not exists public.movimientos (
   id text primary key,
   user_id uuid not null references auth.users(id) on delete cascade,
-  tipo text not null check (tipo in ('venta', 'compra_stock', 'gasto', 'compra_usdt', 'venta_usdt')),
+  tipo text not null check (tipo in ('venta', 'compra_stock', 'gasto', 'compra_usdt', 'venta_usdt', 'ajuste_caja')),
   descripcion text not null check (length(trim(descripcion)) > 0),
-  monto_ars numeric(14,2) not null check (monto_ars > 0),
+  monto_ars numeric(14,2) not null,
   monto_usdt numeric(14,6) check (monto_usdt is null or monto_usdt > 0),
   cotizacion numeric(14,4) check (cotizacion is null or cotizacion > 0),
+  cuenta_ajuste text check (cuenta_ajuste is null or cuenta_ajuste in ('ars', 'usdt')),
+  accion_ajuste text check (accion_ajuste is null or accion_ajuste in ('ingreso', 'egreso')),
   categoria text,
   metodo_pago text,
   stock_item_id text,
@@ -36,6 +38,27 @@ create table if not exists public.movimientos (
   fecha date not null,
   created_at timestamptz not null default now()
 );
+
+create table if not exists public.user_preferences (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  venta_cotizacion numeric(14,4) not null check (venta_cotizacion > 0),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.user_preferences enable row level security;
+drop policy if exists "user_preferences_select_own" on public.user_preferences;
+drop policy if exists "user_preferences_insert_own" on public.user_preferences;
+drop policy if exists "user_preferences_update_own" on public.user_preferences;
+create policy "user_preferences_select_own" on public.user_preferences for select to authenticated using ((select auth.uid()) = user_id);
+create policy "user_preferences_insert_own" on public.user_preferences for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "user_preferences_update_own" on public.user_preferences for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+alter table public.movimientos add column if not exists cuenta_ajuste text;
+alter table public.movimientos add column if not exists accion_ajuste text;
+alter table public.movimientos drop constraint if exists movimientos_monto_ars_check;
+alter table public.movimientos add constraint movimientos_monto_ars_check check (monto_ars > 0 or (tipo = 'ajuste_caja' and cuenta_ajuste = 'usdt' and monto_ars = 0));
+alter table public.movimientos drop constraint if exists movimientos_ajuste_fields_check;
+alter table public.movimientos add constraint movimientos_ajuste_fields_check check (tipo <> 'ajuste_caja' or (cuenta_ajuste in ('ars', 'usdt') and accion_ajuste in ('ingreso', 'egreso')));
 
 alter table public.movimientos
   drop constraint if exists movimientos_stock_item_user_fk,

@@ -4,6 +4,47 @@ import { getStockImageUrl, isSupabaseConfigured, supabase, uploadStockImage } fr
 
 const STORAGE_KEY = "compu-centro.finance-snapshot.v1";
 const PENDING_SYNC_KEY = "compu-centro.pending-sync.v1";
+const SALE_QUOTE_KEY = "compu-centro.sale-quote-ars.v1";
+export const DEFAULT_SALE_QUOTE = 1190;
+
+export function getStoredSaleQuote(): number {
+  try {
+    const value = Number(window.localStorage.getItem(SALE_QUOTE_KEY));
+    return Number.isFinite(value) && value > 0 ? value : DEFAULT_SALE_QUOTE;
+  } catch {
+    return DEFAULT_SALE_QUOTE;
+  }
+}
+
+export async function loadSaleQuote(userId: string): Promise<number> {
+  const localQuote = getStoredSaleQuote();
+  if (!supabase) return localQuote;
+  try {
+    const { data, error } = await supabase.from("user_preferences").select("venta_cotizacion").eq("user_id", userId).maybeSingle();
+    const remoteQuote = Number(data?.venta_cotizacion);
+    if (!error && Number.isFinite(remoteQuote) && remoteQuote > 0) {
+      window.localStorage.setItem(SALE_QUOTE_KEY, String(remoteQuote));
+      return remoteQuote;
+    }
+  } catch {
+    // Local storage remains the safe fallback when the optional preference table is unavailable.
+  }
+  return localQuote;
+}
+
+export async function persistSaleQuote(userId: string | undefined, quote: number): Promise<{ synced: boolean }> {
+  if (!Number.isFinite(quote) || quote <= 0) throw new Error("La cotización debe ser mayor a cero.");
+  window.localStorage.setItem(SALE_QUOTE_KEY, String(quote));
+  if (!supabase || !userId) return { synced: false };
+  try {
+    const { error } = await supabase.from("user_preferences").upsert({ user_id: userId, venta_cotizacion: quote, updated_at: new Date().toISOString() });
+    if (error) return { synced: false };
+    return { synced: true };
+  } catch {
+    // Keep the local value when the optional cloud preference cannot be reached.
+    return { synced: false };
+  }
+}
 
 export function initialSnapshot(): FinanceSnapshot {
   if (typeof window === "undefined") return { movimientos: mockMovimientos, stock: mockStock, updated_at: new Date().toISOString() };
@@ -58,7 +99,7 @@ export async function loadRemoteSnapshot(userId: string): Promise<FinanceSnapsho
   if (movementError) throw movementError;
   return {
     stock: await Promise.all((stockRows ?? []).map(async (row) => ({ id: row.id, nombre: row.nombre, costo_compra: Number(row.costo_compra), estado: row.estado, fecha_compra: row.fecha_compra, fecha_venta: row.fecha_venta ?? undefined, precio_venta: row.precio_venta == null ? undefined : Number(row.precio_venta), imagen_path: row.imagen_url ?? undefined, imagen_url: row.imagen_url ? await getStockImageUrl(row.imagen_url) : undefined } satisfies StockItem))),
-    movimientos: (movementRows ?? []).map((row) => ({ id: row.id, tipo: row.tipo, descripcion: row.descripcion, monto_ars: Number(row.monto_ars), monto_usdt: row.monto_usdt == null ? undefined : Number(row.monto_usdt), cotizacion: row.cotizacion == null ? undefined : Number(row.cotizacion), categoria: row.categoria ?? undefined, metodo_pago: row.metodo_pago ?? undefined, stock_item_id: row.stock_item_id ?? undefined, stock_item_ids: row.stock_item_ids ?? undefined, fecha: row.fecha, created_at: row.created_at } satisfies Movimiento)),
+    movimientos: (movementRows ?? []).map((row) => ({ id: row.id, tipo: row.tipo, descripcion: row.descripcion, monto_ars: Number(row.monto_ars), monto_usdt: row.monto_usdt == null ? undefined : Number(row.monto_usdt), cotizacion: row.cotizacion == null ? undefined : Number(row.cotizacion), cuenta_ajuste: row.cuenta_ajuste ?? undefined, accion_ajuste: row.accion_ajuste ?? undefined, categoria: row.categoria ?? undefined, metodo_pago: row.metodo_pago ?? undefined, stock_item_id: row.stock_item_id ?? undefined, stock_item_ids: row.stock_item_ids ?? undefined, fecha: row.fecha, created_at: row.created_at } satisfies Movimiento)),
     updated_at: new Date().toISOString(),
   };
 }
@@ -75,7 +116,7 @@ export async function persistRemoteSnapshot(snapshot: FinanceSnapshot, userId: s
     return item;
   }));
   const stockRows = syncedStock.map((item) => ({ id: item.id, user_id: userId, nombre: item.nombre, costo_compra: item.costo_compra, estado: item.estado, fecha_compra: item.fecha_compra, fecha_venta: item.fecha_venta ?? null, precio_venta: item.precio_venta ?? null, imagen_url: item.imagen_path ?? null }));
-  const movementRows = snapshot.movimientos.map((item) => ({ id: item.id, user_id: userId, tipo: item.tipo, descripcion: item.descripcion, monto_ars: item.monto_ars, monto_usdt: item.monto_usdt ?? null, cotizacion: item.cotizacion ?? null, categoria: item.categoria ?? null, metodo_pago: item.metodo_pago ?? null, stock_item_id: item.stock_item_id ?? null, stock_item_ids: item.stock_item_ids ?? null, fecha: item.fecha, created_at: item.created_at }));
+  const movementRows = snapshot.movimientos.map((item) => ({ id: item.id, user_id: userId, tipo: item.tipo, descripcion: item.descripcion, monto_ars: item.monto_ars, monto_usdt: item.monto_usdt ?? null, cotizacion: item.cotizacion ?? null, cuenta_ajuste: item.cuenta_ajuste ?? null, accion_ajuste: item.accion_ajuste ?? null, categoria: item.categoria ?? null, metodo_pago: item.metodo_pago ?? null, stock_item_id: item.stock_item_id ?? null, stock_item_ids: item.stock_item_ids ?? null, fecha: item.fecha, created_at: item.created_at }));
   const [{ error: stockError }, { error: movementError }] = await Promise.all([
     supabase.from("stock_items").upsert(stockRows),
     supabase.from("movimientos").upsert(movementRows),
@@ -105,8 +146,9 @@ function isFinanceSnapshot(value: unknown): value is FinanceSnapshot {
 function isMovement(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<import("./types").Movimiento>;
-  const validTypes = ["venta", "compra_stock", "gasto", "compra_usdt", "venta_usdt"];
-  return typeof item.id === "string" && validTypes.includes(item.tipo ?? "") && typeof item.descripcion === "string" && typeof item.monto_ars === "number" && Number.isFinite(item.monto_ars) && item.monto_ars > 0 && isValidDate(item.fecha) && typeof item.created_at === "string" && !Number.isNaN(Date.parse(item.created_at)) && (item.monto_usdt === undefined || (typeof item.monto_usdt === "number" && Number.isFinite(item.monto_usdt) && item.monto_usdt > 0)) && (item.cotizacion === undefined || (typeof item.cotizacion === "number" && Number.isFinite(item.cotizacion) && item.cotizacion > 0)) && (item.categoria === undefined || typeof item.categoria === "string") && (item.metodo_pago === undefined || typeof item.metodo_pago === "string") && (item.stock_item_id === undefined || typeof item.stock_item_id === "string") && (item.stock_item_ids === undefined || (Array.isArray(item.stock_item_ids) && item.stock_item_ids.every((id) => typeof id === "string")));
+  const validTypes = ["venta", "compra_stock", "gasto", "compra_usdt", "venta_usdt", "ajuste_caja"];
+  const validArs = typeof item.monto_ars === "number" && Number.isFinite(item.monto_ars) && (item.monto_ars > 0 || (item.tipo === "ajuste_caja" && item.cuenta_ajuste === "usdt" && item.monto_ars === 0));
+  return typeof item.id === "string" && validTypes.includes(item.tipo ?? "") && typeof item.descripcion === "string" && item.descripcion.trim().length > 0 && validArs && isValidDate(item.fecha) && typeof item.created_at === "string" && !Number.isNaN(Date.parse(item.created_at)) && (item.monto_usdt === undefined || (typeof item.monto_usdt === "number" && Number.isFinite(item.monto_usdt) && item.monto_usdt > 0)) && (item.cotizacion === undefined || (typeof item.cotizacion === "number" && Number.isFinite(item.cotizacion) && item.cotizacion > 0)) && (item.tipo !== "ajuste_caja" || ((item.cuenta_ajuste === "ars" || item.cuenta_ajuste === "usdt") && (item.accion_ajuste === "ingreso" || item.accion_ajuste === "egreso"))) && (item.categoria === undefined || typeof item.categoria === "string") && (item.metodo_pago === undefined || typeof item.metodo_pago === "string") && (item.stock_item_id === undefined || typeof item.stock_item_id === "string") && (item.stock_item_ids === undefined || (Array.isArray(item.stock_item_ids) && item.stock_item_ids.every((id) => typeof id === "string")));
 }
 
 function isStockItem(value: unknown): boolean {

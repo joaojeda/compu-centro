@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { cajaLiquidaArs, capitalEnStock, patrimonioTotal, profitRealizado, saldoUsdt, ultimaCotizacionUsdt } from "./calculations";
+import { cajaLiquidaArs, capitalEnStock, patrimonioTotal, profitRealizado, saldoUsdt, totalConsolidadoArs, ultimaCotizacionUsdt } from "./calculations";
 import type { Movimiento, StockItem } from "./types";
-import { deleteMovement, editMovement } from "./mutations";
+import { deleteMovement, deleteStockItem, editMovement } from "./mutations";
 
 const movement = (tipo: Movimiento["tipo"], monto_ars: number, extra: Partial<Movimiento> = {}): Movimiento => ({
   id: `${tipo}-${monto_ars}`,
@@ -88,5 +88,30 @@ describe("motor financiero", () => {
     expect(result.stock[0]).toMatchObject({ id: sold.id, estado: "disponible" });
     expect(result.stock[0].fecha_venta).toBeUndefined();
     expect(result.stock[0].precio_venta).toBeUndefined();
+  });
+
+  it("elimina stock disponible y ajusta la compra vinculada sin desfasar la caja", () => {
+    const stock: StockItem[] = [
+      { id: "a", nombre: "RAM", costo_compra: 100000, estado: "disponible", fecha_compra: "2026-12-24" },
+      { id: "b", nombre: "RAM", costo_compra: 120000, estado: "disponible", fecha_compra: "2026-12-24" },
+    ];
+    const purchase = movement("compra_stock", 220000, { stock_item_ids: ["a", "b"] });
+    const result = deleteStockItem({ movimientos: [purchase], stock, updated_at: "2026-12-24T12:00:00Z" }, "a");
+    expect(result.stock.map((item) => item.id)).toEqual(["b"]);
+    expect(result.movimientos[0]).toMatchObject({ monto_ars: 120000, stock_item_ids: ["b"] });
+  });
+
+  it("aplica ajustes manuales solo a la cuenta elegida sin inflar profit ni gastos", () => {
+    const adjustments: Movimiento[] = [
+      movement("ajuste_caja", 50000, { cuenta_ajuste: "ars", accion_ajuste: "ingreso" }),
+      movement("ajuste_caja", 10000, { cuenta_ajuste: "ars", accion_ajuste: "egreso" }),
+      movement("ajuste_caja", 0, { cuenta_ajuste: "usdt", accion_ajuste: "ingreso", monto_usdt: 25, cotizacion: 1200, fecha: "2026-12-24" }),
+      movement("ajuste_caja", 0, { cuenta_ajuste: "usdt", accion_ajuste: "egreso", monto_usdt: 5, cotizacion: 1250, fecha: "2026-12-25" }),
+    ];
+    expect(cajaLiquidaArs(adjustments)).toBe(40000);
+    expect(saldoUsdt(adjustments)).toBe(20);
+    expect(profitRealizado(adjustments, [])).toBe(0);
+    expect(ultimaCotizacionUsdt(adjustments)).toBe(1250);
+    expect(totalConsolidadoArs(40000, 20, 1250)).toBe(65000);
   });
 });

@@ -24,3 +24,21 @@ export function deleteMovement(snapshot: FinanceSnapshot, movementId: string): F
   }
   return { movimientos, stock, updated_at: snapshot.updated_at };
 }
+
+export function deleteStockItem(snapshot: FinanceSnapshot, stockId: string): FinanceSnapshot {
+  const item = snapshot.stock.find((stockItem) => stockItem.id === stockId);
+  if (!item || item.estado !== "disponible") return snapshot;
+
+  const purchase = snapshot.movimientos.find((movement) => movement.tipo === "compra_stock" && movement.stock_item_ids?.includes(stockId));
+  let movimientos = snapshot.movimientos;
+  if (purchase?.stock_item_ids) {
+    const remainingIds = purchase.stock_item_ids.filter((id) => id !== stockId);
+    movimientos = remainingIds.length === 0
+      ? movimientos.filter((movement) => movement.id !== purchase.id)
+      : movimientos.map((movement) => movement.id === purchase.id
+        ? { ...movement, monto_ars: Math.max(0, movement.monto_ars - item.costo_compra), stock_item_ids: remainingIds }
+        : movement);
+  }
+
+  return { movimientos, stock: snapshot.stock.filter((stockItem) => stockItem.id !== stockId), updated_at: snapshot.updated_at };
+}
